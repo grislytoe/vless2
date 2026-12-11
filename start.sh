@@ -65,8 +65,8 @@ HELP
     fi
 
     # Immutable package revision. The launcher's pin is outside the package it verifies.
-    REVISION=db922a3744f6c0c9da3b542e0f702a7f5dc9bff8
-    ARCHIVE_SHA256=0865410ba4f60e321ec13c5db7af0c526e9a01cbf3790ec93ef1ff1bd4dea1f4
+    REVISION=6a76056211f7e0709c17e677d9d8c1e2f23f3ccc
+    ARCHIVE_SHA256=e8f35e464a3dc411a1af70a66f849a377f615cfe79fab4734783316d8e9f307e
     WORK=$(mktemp -d /tmp/vless-release.XXXXXXXX)
     trap '[[ "$WORK" == /tmp/vless-release.* ]] && rm -rf -- "$WORK"' EXIT
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
