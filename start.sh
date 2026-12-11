@@ -8,7 +8,7 @@ main() {
     umask 077
     die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-    local DOMAIN="" INBOUND="" OUTBOUND="" archive="" update=false check_only=false
+    local DOMAIN="" INBOUND="" OUTBOUND="" archive="" update=false check_only=false single_ip=false
     while (( $# )); do
         case "$1" in
             --domain)
@@ -22,11 +22,12 @@ main() {
             --archive=*) archive=${1#*=}; [[ -n "$archive" ]] || die 'Give a path after --archive=.' ;;
             --check) check_only=true ;;
             --update) update=true ;;
+            --single-ip) single_ip=true ;;
             --help|-h)
                 cat <<'HELP'
 Usage: sudo bash start.sh [--domain vpn.example.com] [--inbound=IP1] [--outbound=IP2]
                           [--check] [--archive=/path/Xray-linux-64.zip]
-       sudo bash start.sh --update [--archive=/path/Xray-linux-64.zip]
+       sudo bash start.sh --update [--single-ip] [--archive=/path/Xray-linux-64.zip]
 HELP
                 return
                 ;;
@@ -34,9 +35,10 @@ HELP
         esac
         shift
     done
+    [[ "$single_ip" == false || "$update" == true ]] || die 'Use --single-ip with --update to change a managed server to one IP.'
     if [[ "$update" == true ]]; then
         [[ -z "$DOMAIN$INBOUND$OUTBOUND" && "$check_only" == false ]] \
-            || die 'Use --update with saved parameters. Only --archive may be added.'
+            || die 'Use --update with saved parameters. Omit --check and domain/IP overrides.'
         [[ -f /var/lib/vless-optimized/settings.json ]] || die 'No managed VPN found; update refused.'
     fi
 
@@ -59,8 +61,8 @@ HELP
     fi
 
     # Immutable package revision. The launcher's pin is outside the package it verifies.
-    REVISION=0ca0f84eff53095e09225235d71a19023fd7f825
-    ARCHIVE_SHA256=607f116a5aeaa8dbeb5bad22c19c682db9976bf13cc663ef856432360e749a0b
+    REVISION=40020fe0e99108ef865d603b6ce12e72653bdb71
+    ARCHIVE_SHA256=fc65acff333e4bfd0e58df7ee9102b9428f4b59c2d5e96c1c526e828a089e98c
     WORK=$(mktemp -d /tmp/vless-release.XXXXXXXX)
     trap '[[ "$WORK" == /tmp/vless-release.* ]] && rm -rf -- "$WORK"' EXIT
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
@@ -72,6 +74,7 @@ HELP
     local -a args=()
     if [[ -n "$archive" ]]; then args+=("--archive=$archive"); fi
     if [[ "$update" == true ]]; then
+        if [[ "$single_ip" == true ]]; then args+=(--single-ip); fi
         bash "$WORK/install.sh" --update "${args[@]}"
         return
     fi
