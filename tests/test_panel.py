@@ -21,8 +21,14 @@ class PanelTests(unittest.TestCase):
                          created='2026-11-11T10:00:00', link='vless://test-only@example.com:443?type=xhttp'),
                      dict(id=str(uuid.uuid4()), name='Inactive', active=False, created='2026-11-11', link='')]
         self.messages = []
+        self.cover_html = '<h1>Welcome</h1>'
         def transport(message):
             self.messages.append(message)
+            if message['action'] == 'cover_read':
+                return dict(html=self.cover_html)
+            if message['action'] == 'cover_save':
+                self.cover_html = message['html']
+                return dict(ok=True)
             if message['action'] == 'statistics':
                 return {self.keys[0]['id']: dict(upload=123, download=456, online=True,
                                               last_activity=1700000000, sampled=1700000000)}
@@ -39,6 +45,24 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(result.json[self.keys[0]['id']]['upload'], 123)
         self.assertEqual(result.headers['Cache-Control'], 'no-store')
         self.assertNotIn('link', result.get_data(as_text=True))
+
+    def test_cover_editor_requires_login_and_csrf_and_escapes_saved_html(self):
+        self.assertEqual(self.get('/site').status_code, 302)
+        self.get('/login')
+        self.assertEqual(self.post('/site', dict(csrf=self.csrf(), html='<h1>Edit</h1>')).status_code, 302)
+        self.assertFalse(self.messages)
+        self.login()
+        self.assertEqual(self.post('/site', dict(html='<h1>Edit</h1>')).status_code, 403)
+        html = '</textarea><script>alert(1)</script>' + ('x' * 10000)
+        self.assertEqual(self.post('/site', dict(csrf=self.csrf(), html=html)).status_code, 303)
+        self.assertEqual(self.cover_html, html)
+        body = self.get('/site').get_data(as_text=True)
+        self.assertIn('&lt;/textarea&gt;&lt;script&gt;', body)
+        self.assertNotIn('<script>alert(1)</script>', body)
+        self.assertIn('--update', body)
+        self.assertEqual(self.post('/site', dict(csrf=self.csrf(), html='я' * 66000),
+                                   content_type='multipart/form-data').status_code, 400)
+        self.assertEqual(self.cover_html, html)
 
     def get(self, path, **kwargs):
         return self.client.get(self.prefix + path, base_url='https://vpn.example.com', **kwargs)

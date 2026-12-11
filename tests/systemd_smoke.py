@@ -69,7 +69,6 @@ def check_http01_after_package_default(source, settings):
     finally:
         site.unlink(missing_ok=True)
         default.unlink(missing_ok=True)
-        shutil.rmtree(webroot)
 
 
 def main():
@@ -122,6 +121,8 @@ def main():
     run('systemctl', 'daemon-reload')
     try:
         check_http01_after_package_default(source, s)
+        cover = Path('/var/www/vless-cover/index.html')
+        write(cover, '<h1>Original page</h1>', private=False)
         run('systemctl', 'start', 'xray', 'vless-admin', 'vless-panel')
         for _ in range(30):
             if Path('/run/vless-panel/http.sock').exists() and Path('/run/vless-admin/control.sock').exists():
@@ -133,28 +134,21 @@ def main():
             key, cert = root / 'key.pem', root / 'cert.pem'
             run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(key),
                 '-out', str(cert), '-days', '1', '-subj', '/CN=vpn.example.test')
-            port = available_port()
-            Path('/etc/nginx/conf.d/vless-smoke.conf').write_text(f'''
-server {{
-    listen 127.0.0.1:{port} ssl;
-    server_name vpn.example.test;
-    ssl_certificate {cert};
-    ssl_certificate_key {key};
-    location / {{
-        proxy_pass http://unix:/run/vless-panel/http.sock;
-        proxy_set_header Host vpn.example.test;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-Proto https;
-    }}
-}}
-''')
+            port = s['fallback_port']
+            cert_dir = f"/etc/letsencrypt/live/{s['domain']}"
+            nginx = (nginx_config(s, tls=True).replace(' ssl http2 proxy_protocol', ' ssl')
+                     .replace('real_ip_header proxy_protocol;', '')
+                     .replace(cert_dir + '/fullchain.pem', str(cert))
+                     .replace(cert_dir + '/privkey.pem', str(key)))
+            Path('/etc/nginx/conf.d/vless-smoke.conf').write_text(nginx)
             run('nginx', '-t')
             run('systemctl', 'restart', 'nginx')
             cookie = ''
             context = ssl._create_unverified_context()  # Local test-only certificate.
             def request(method, path, data=None):
                 nonlocal cookie
-                conn = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=60)
+                conn = http.client.HTTPSConnection(s['domain'], port, context=context, timeout=60)
+                conn._create_connection = lambda address, *args: socket.create_connection(('127.0.0.1', address[1]), *args)
                 headers = {'Host': s['domain'], 'Cookie': cookie}
                 body = None
                 if data is not None:
@@ -189,6 +183,19 @@ server {{
             status, html = request('GET', '/')
             assert status == 200, status
             csrf = re.search(rb'name="csrf" value="([^"]+)"', html)[1].decode()
+            status, html = request('GET', '/site')
+            assert status == 200 and b'&lt;h1&gt;Original page&lt;/h1&gt;' in html
+            start_pid = run('systemctl', 'show', '-p', 'MainPID', '--value', 'xray').stdout
+            old_config = (directory / 'config.json').read_bytes()
+            content = '<h1>Updated page</h1><script>alert(1)</script><!--' + 'x' * 10000 + '-->'
+            assert request('POST', '/site', dict(csrf=csrf, html=content))[0] == 303
+            assert cover.read_text() == content and cover.stat().st_mode & 0o777 == 0o644
+            assert run('systemctl', 'show', '-p', 'MainPID', '--value', 'xray').stdout == start_pid
+            assert (directory / 'config.json').read_bytes() == old_config
+            public = run('curl', '-ksS', '--noproxy', '*', '--resolve', f"{s['domain']}:{port}:127.0.0.1",
+                         '-i', f"https://{s['domain']}:{port}/").stdout
+            assert "Content-Security-Policy: sandbox; default-src 'none'" in public
+            assert public.endswith(content)
             assert request('POST', '/add', dict(csrf=csrf, name='Service test'))[0] == 303
             keys = rpc(dict(action='list'))
             assert len(keys) == 2

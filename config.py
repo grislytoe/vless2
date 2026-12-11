@@ -14,6 +14,9 @@ from urllib.parse import quote, urlencode
 import uuid
 
 VERSION = "26.11.9"
+COVER_PATH = Path("/var/www/vless-cover/index.html")
+COVER_MAX_BYTES = 128 * 1024
+COVER_FORM_MAX_BYTES = COVER_MAX_BYTES + 8192
 # Safe documentation values only. Installation always requires explicit parameters.
 DEFAULTS = dict(domain="vpn.example.com", inbound_ip="192.0.2.10",
                 outbound_ip="192.0.2.11", port=443, fallback_port=26869)
@@ -113,6 +116,12 @@ def client_url(settings, credentials, name="HAPP-XHTTP"):
 def nginx_config(settings, tls=False):
     s = validate(settings)
     domain, inbound, fallback = s["domain"], s["inbound_ip"], s["fallback_port"]
+    cover = """    location / {
+        add_header Content-Security-Policy "sandbox; default-src 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Cache-Control no-cache;
+        try_files $uri $uri/ =404;
+    }"""
     text = f"""# Managed by vless-optimized. HTTP-01 renewal never takes over port 443.
 server {{
     listen {inbound}:80 default_server;
@@ -124,18 +133,15 @@ server {{
     server_name {domain};
     root /var/www/vless-cover;
     location ^~ /.well-known/acme-challenge/ {{ try_files $uri =404; }}
-    location / {{ try_files $uri $uri/ =404; }}
+{cover}
 }}
 """
     if tls:
         panel = ""
         if s.get("panel_path"):
             p = s["panel_path"]
-            panel = f"""
-    location = {p} {{ access_log off; return 302 {p}/; }}
-    location ^~ {p}/ {{
+            panel_proxy = f"""
         access_log off;
-        client_max_body_size 8k;
         limit_req zone=vless_panel burst=20 nodelay;
         proxy_pass http://unix:/run/vless-panel/http.sock;
         proxy_set_header Host {domain};
@@ -149,6 +155,16 @@ server {{
         proxy_request_buffering on;
         proxy_set_header Connection "";
         proxy_read_timeout 60s;
+"""
+            panel = f"""
+    location = {p} {{ access_log off; return 302 {p}/; }}
+    location = {p}/site {{
+        client_max_body_size {COVER_FORM_MAX_BYTES};
+{panel_proxy}
+    }}
+    location ^~ {p}/ {{
+        client_max_body_size 8k;
+{panel_proxy}
     }}
 """
             text = "limit_req_zone $binary_remote_addr zone=vless_panel:10m rate=2r/s;\n" + text
@@ -172,7 +188,7 @@ server {{
     root /var/www/vless-cover;
     index index.html;
     {panel}
-    location / {{ try_files $uri $uri/ =404; }}
+{cover}
 }}
 """
     return text

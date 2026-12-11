@@ -23,19 +23,21 @@ class UpdateTests(unittest.TestCase):
         credentials = dict(uuid=str(uuid.uuid4()), private_key='A' * 43,
             public_key='B' * 43, short_id='1234567890abcdef', path='/existing')
         self.account = self.root / 'admin.json'
+        self.cover = self.root / 'index.html'
+        write(self.cover, '<h1>Published page</h1>', private=False)
         write(self.root / 'settings.json', settings)
         write(self.root / 'credentials.json', credentials)
         write(self.root / 'clients.json', [dict(id=credentials['uuid'], name='Revoked', active=False),
             dict(id=str(uuid.uuid4()), name='iPhone', active=True)])
         write(self.account, dict(username='admin', salt='ab' * 16, password_hash='cd' * 32,
             secret='ef' * 32, domain=settings['domain'], panel_path=settings['panel_path']))
-        self.before = capture(self.root, self.account)
+        self.before = capture(self.root, self.account, self.cover)
 
     def test_existing_and_revoked_clients_survive_additive_metadata(self):
         after = copy.deepcopy(self.before)
         after['settings']['schema_version'] = 2
         verify(self.before, after)
-        verify(self.before, capture(self.root, self.account))
+        verify(self.before, capture(self.root, self.account, self.cover))
 
     def test_uuid_private_key_password_and_revocation_changes_are_rejected(self):
         for section, key, value in [('credentials', 'uuid', str(uuid.uuid4())),
@@ -66,11 +68,11 @@ class UpdateTests(unittest.TestCase):
     def test_explicit_migration_changes_only_outbound_ipv4(self):
         settings = dict(self.before['settings'], outbound_ip=self.before['settings']['inbound_ip'])
         write(self.root / 'settings.json', settings)
-        after = capture(self.root, self.account)
+        after = capture(self.root, self.account, self.cover)
         with self.assertRaisesRegex(ValueError, 'existing server setting'):
             verify(self.before, after)
         verify(self.before, after, single_ip=True)
-        verify(after, capture(self.root, self.account))
+        verify(after, capture(self.root, self.account, self.cover))
         for field in ('outbound_ip', 'inbound_ip', 'domain', 'panel_path'):
             with self.subTest(field=field):
                 changed = copy.deepcopy(after)
@@ -80,6 +82,16 @@ class UpdateTests(unittest.TestCase):
         after['clients'][0]['active'] = True
         with self.assertRaisesRegex(ValueError, 'protected user data'):
             verify(self.before, after, single_ip=True)
+
+    def test_update_rejects_replaced_or_removed_public_html(self):
+        write(self.cover, '<p>Unexpected change</p>')
+        with self.assertRaisesRegex(ValueError, 'public HTML page'):
+            verify(self.before, capture(self.root, self.account, self.cover))
+        self.cover.unlink()
+        no_site = capture(self.root, self.account, self.cover)
+        with self.assertRaisesRegex(ValueError, 'public HTML page'):
+            verify(self.before, no_site)
+        verify(no_site, self.before)
 
     @unittest.skipUnless(os.environ.get('BASH_TEST_BIN'), 'Requires bash')
     def test_failed_preservation_check_triggers_actual_installer_rollback(self):

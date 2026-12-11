@@ -12,17 +12,26 @@ import socket
 import threading
 import uuid
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, Request, abort, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
+from config import COVER_FORM_MAX_BYTES, COVER_MAX_BYTES
 from panel_setup import verify_password
 from security_state import SecurityState
+
+
+class PanelRequest(Request):
+    @property
+    def max_content_length(self):
+        if self.endpoint == 'site':
+            return COVER_FORM_MAX_BYTES
+        return super().max_content_length
 
 
 def rpc(message):
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(65)
         conn.connect('/run/vless-admin/control.sock')
-        conn.sendall(json.dumps(message).encode() + b'\n')
+        conn.sendall(json.dumps(message, ensure_ascii=False).encode() + b'\n')
         raw = conn.makefile('rb').readline(2_000_001)
     if len(raw) > 2_000_000:
         raise RuntimeError('Response too large.')
@@ -36,6 +45,7 @@ def create_app(auth=None, transport=rpc):
     supplied_auth = auth
     auth = auth or json.loads(Path('/etc/vless-panel/admin.json').read_text())
     app = Flask(__name__, static_url_path=auth['panel_path'] + '/static')
+    app.request_class = PanelRequest
     # Gunicorn accepts only the local Nginx Unix socket. Trust its fixed HTTPS
     # scheme header, keeping host/address headers outside this trust boundary.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_host=0, x_port=0, x_prefix=0)
@@ -188,6 +198,25 @@ def create_app(auth=None, transport=rpc):
             return jsonify(transport(dict(action='statistics')))
         except (OSError, RuntimeError):
             return jsonify(error='Statistics unavailable'), 503
+
+    @app.route(prefix + '/site', methods=['GET', 'POST'])
+    @login_required
+    def site():
+        if request.method == 'POST':
+            html = request.form.get('html', '')
+            if not html.strip() or '\0' in html or len(html.encode('utf-8')) > COVER_MAX_BYTES:
+                return render_template('site.html', html=html, error='Введите HTML объёмом до 128 КиБ.'), 400
+            try:
+                transport(dict(action='cover_save', html=html))
+            except (OSError, RuntimeError):
+                return render_template('site.html', html=html, error='Не удалось сохранить страницу.'), 503
+            flash('Главная страница опубликована.')
+            return redirect(url_for('site'), code=303)
+        try:
+            html = transport(dict(action='cover_read'))['html']
+        except (OSError, RuntimeError):
+            return render_template('site.html', html='', error='Не удалось прочитать текущую страницу.'), 503
+        return render_template('site.html', html=html)
 
     @app.post(prefix + '/add')
     @login_required

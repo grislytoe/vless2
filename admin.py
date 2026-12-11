@@ -7,6 +7,7 @@ import os
 import secrets
 from pathlib import Path
 import socket
+import stat
 import struct
 import subprocess
 import tempfile
@@ -20,13 +21,14 @@ if os.name == 'posix':
     import grp
     import pwd
 
-from config import client_url, server_config, validate, validate_credentials, write
+from config import COVER_MAX_BYTES, COVER_PATH, client_url, server_config, validate, validate_credentials, write
 from panel_setup import password_hash, verify_password, write_auth
 from traffic_stats import TrafficStore, query_snapshot
 
 STATE = Path('/var/lib/vless-optimized')
 CONFIG = Path('/usr/local/etc/xray/config.json')
 SOCKET = '/run/vless-admin/control.sock'
+COVER_RPC_LIMIT = 6 * COVER_MAX_BYTES + 1024
 
 
 def load(path):
@@ -48,9 +50,11 @@ def validate_clients(clients):
 
 
 class Manager:
-    def __init__(self, state=STATE, config=CONFIG, runner=subprocess.run, auth_path='/etc/vless-panel/admin.json'):
+    def __init__(self, state=STATE, config=CONFIG, runner=subprocess.run, auth_path='/etc/vless-panel/admin.json',
+                 cover_path=COVER_PATH):
         self.state, self.config, self.runner = Path(state), Path(config), runner
         self.auth_path = Path(auth_path)
+        self.cover_path = Path(cover_path)
         self.thread_lock = threading.RLock()
 
     def collect_stats(self):
@@ -123,6 +127,23 @@ class Manager:
             return self._dispatch(request)
 
     def _dispatch(self, request):
+        action = request.get('action')
+        if action == 'cover_read':
+            fd = os.open(self.cover_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as file:
+                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    raise ValueError('The public page must be a regular file.')
+                data = file.read(COVER_MAX_BYTES + 1)
+            if len(data) > COVER_MAX_BYTES:
+                raise ValueError('The existing public page is too large for the editor.')
+            return dict(html=data.decode('utf-8'))
+        if action == 'cover_save':
+            html = request.get('html')
+            if (not isinstance(html, str) or not html.strip() or '\0' in html
+                    or len(html.encode('utf-8')) > COVER_MAX_BYTES):
+                raise ValueError('Invalid public HTML.')
+            write(self.cover_path, html, private=False)
+            return dict(ok=True)
         if request.get('action') == 'collect_stats':
             self.collect_stats()
             return dict(ok=True)
@@ -142,7 +163,6 @@ class Manager:
             return dict(ok=True)
         self.recover()
         clients = self.initialize()
-        action = request.get('action')
         if action == 'list':
             s, c = load(self.state / 'settings.json'), load(self.state / 'credentials.json')
             return [dict(v, link=client_url(s, dict(c, uuid=v['id']), v['name']) if v['active'] else '')
@@ -197,10 +217,13 @@ def serve():
                 if uid not in (0, expected_uid):
                     continue
                 try:
-                    raw = conn.makefile('rb').readline(8193)
-                    if len(raw) > 8192 or not raw.endswith(b'\n'):
+                    raw = conn.makefile('rb').readline(COVER_RPC_LIMIT + 1)
+                    if len(raw) > COVER_RPC_LIMIT or not raw.endswith(b'\n'):
                         raise ValueError('Request too large.')
-                    response = dict(result=manager.dispatch(json.loads(raw)))
+                    request = json.loads(raw)
+                    if not isinstance(request, dict) or (len(raw) > 8192 and request.get('action') != 'cover_save'):
+                        raise ValueError('Invalid request.')
+                    response = dict(result=manager.dispatch(request))
                 except (ValueError, KeyError, TypeError):
                     response = dict(error='Invalid request or key.')
                 except Exception:

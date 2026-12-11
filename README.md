@@ -10,14 +10,14 @@
 
 ## Установка одной командой
 
-В SSH-терминале замените `vpn.example.com` своим доменом. Если вошли как root, уберите `sudo`.
+Запустите выбранную команду в SSH-терминале. Установщик запросит домен, например `vpn.example.com`, а затем логин и пароль панели. Если вошли как root, уберите `sudo`.
 
 ### Один публичный IPv4
 
 Адрес из A-записи домена используется для входа и выхода.
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --single-ip --domain vpn.example.com)
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --single-ip)
 ```
 
 ### Два публичных IPv4
@@ -25,7 +25,7 @@
 Адрес из A-записи принимает подключения, второй адрес используется для выхода. Если дополнительных публичных IPv4 несколько, добавьте `--outbound=IP` с адресом для исходящего трафика.
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --dual-ip --domain vpn.example.com)
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --dual-ip)
 ```
 
 ### Если curl ещё не установлен
@@ -33,18 +33,20 @@
 Используйте эту строку. Для двух IPv4 замените `--single-ip` на `--dual-ip`.
 
 ```bash
-sudo bash -c 'set -euo pipefail; apt-get update; apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | bash -s -- "$@"' -- --single-ip --domain vpn.example.com
+sudo bash -c 'set -euo pipefail; apt-get update; apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | bash -s -- "$@"' -- --single-ip
 ```
 
 Для проверки без установки добавьте `--check` к команде выбранного режима.
 
-Введите свой логин и пароль панели в SSH-терминале. При первой установке сохраните выведенный HTTPS-адрес панели и отсканируйте QR-код в HAPP. Ссылка и PNG первого ключа также доступны в панели после входа.
+Сохраните HTTPS-адрес панели, выделенный зелёным в SSH-терминале, и отсканируйте QR-код в HAPP. Ссылка и PNG первого ключа также доступны в панели после входа.
 
 ## Панель и повторная установка
 
 Панель показывает список ключей, состояние и статистику по каждому ключу. Можно создать подписанный именем ключ, скопировать ссылку VLESS, скачать QR в PNG, деактивировать или удалить ключ. Изменение ключей перезапускает Xray, поэтому остальные устройства могут кратко переподключиться.
 
-Повторная установка с теми же доменом и адресами сохраняет ключи, состояния отзыва, реквизиты и URL панели. Команда обновления использует сохранённые параметры.
+В разделе **«Сайт и обновление»** вставьте HTML и нажмите **«Опубликовать»**. Страница откроется по адресу домена. Поддерживаются HTML, CSS и изображения объёмом кода до 128 КиБ. JavaScript и отправка форм блокируются браузером. Публикация страницы не перезапускает Xray.
+
+Команда обновления доступна в том же разделе. Она использует сохранённые домен и IPv4 и сохраняет действующие ключи, состояния отзыва, реквизиты, URL панели и HTML. Xray при обновлении перезапускается, после чего устройства могут переподключиться с теми же ключами.
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --update)

@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% block content %}
+<header><h1>Главная страница сайта</h1>
+<div class="actions"><a class="button secondary" href="{{ url_for('index') }}">К ключам</a><a class="button secondary" href="/" target="_blank" rel="noopener noreferrer">Открыть сайт</a></div></header>
+{% if error %}<p role="alert" class="notice">{{ error }}</p>{% endif %}
+{% for message in get_flashed_messages() %}<p role="status" class="notice">{{ message }}</p>{% endfor %}
+<section>
+<form action="{{ url_for('site') }}" method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label for="cover-html">HTML-код</label>
+<p class="muted small" id="cover-help">До 128 КиБ. На главной странице доступны HTML, CSS и изображения. Браузер блокирует JavaScript и отправку форм.</p>
+<textarea class="cover-html" id="cover-html" name="html" rows="18" spellcheck="false" aria-describedby="cover-help" required>
+{{ html }}</textarea>
+<button>Опубликовать</button>
+</form>
+</section>
+<section><h2>Обновление</h2>
+<p class="muted">Запустите команду по SSH. Ключи, состояния отзыва, адрес панели и HTML сохранятся. Xray перезапустится, поэтому клиентам может понадобиться переподключение.</p>
+<pre class="update-command"><code>(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --update)</code></pre>
+<p class="muted small">Если вы вошли по SSH как root, уберите <code>sudo</code>.</p>
+</section>
+{% endblock %}

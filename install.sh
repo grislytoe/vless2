@@ -273,7 +273,7 @@ python3 "$BASE/admin.py" init
 python3 "$BASE/config.py" render --settings "$STATE/settings.json" \
     --credentials "$STATE/credentials.json" --output "$WORK/render"
 "$WORK/xray" run -test -config "$WORK/render/config.json"
-install -d -m 755 /var/www/vless-cover /var/www/vless-cover/.well-known /var/www/vless-cover/.well-known/acme-challenge
+install -d -m 755 -o root -g root /var/www/vless-cover /var/www/vless-cover/.well-known /var/www/vless-cover/.well-known/acme-challenge
 install -d -m 755 /etc/nginx/conf.d
 if [[ ! -f /var/www/vless-cover/index.html ]]; then
     printf '<!doctype html><html lang="en"><meta charset="utf-8"><title>%s</title><h1>Welcome</h1><p>Personal website.</p></html>\n' "$DOMAIN" \
@@ -403,4 +403,9 @@ if [[ "$INITIAL_EXPORT" == true ]]; then
     fi
 fi
 printf 'Next: import the link into Happ; verify traffic, idle reconnect and latency under load.\n'
-printf 'Panel: \033[1;32mhttps://%s%s/\033[0m (use the login/password entered during installation)\n' "$DOMAIN" "$PANEL_PATH"
+printf 'Admin panel (use the login/password entered during installation):\n'
+if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+    printf '\033[1;92mhttps://%s%s/\033[0m\n' "$DOMAIN" "$PANEL_PATH"
+else
+    printf 'https://%s%s/\n' "$DOMAIN" "$PANEL_PATH"
+fi
