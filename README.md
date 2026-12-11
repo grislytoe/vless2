@@ -12,17 +12,31 @@
 
 В SSH-терминале замените `vpn.example.com` своим доменом. Если вошли как root, уберите `sudo`.
 
-```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --domain vpn.example.com)
-```
+### Один публичный IPv4
 
-Для минимального образа без curl используйте эту строку.
+Адрес из A-записи домена используется для входа и выхода.
 
 ```bash
-sudo bash -c 'set -euo pipefail; apt-get update; apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | bash -s -- "$@"' -- --domain vpn.example.com
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --single-ip --domain vpn.example.com)
 ```
 
-Установщик покажет IPv4 интерфейсов и возьмёт входной IPv4 из DNS. Единственный публичный IPv4 используется и для выхода. Когда есть ровно один другой публичный IPv4, он становится выходным. При нескольких кандидатах укажите `--outbound=IP`. Для ручного ввода уберите `--domain vpn.example.com`. Нажмите Enter в поле выходного адреса, чтобы использовать входной. Для проверки DNS, адресов, маршрута и портов добавьте `--check`.
+### Два публичных IPv4
+
+Адрес из A-записи принимает подключения, второй адрес используется для выхода. Если дополнительных публичных IPv4 несколько, добавьте `--outbound=IP` с адресом для исходящего трафика.
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | sudo bash -s -- --dual-ip --domain vpn.example.com)
+```
+
+### Если curl ещё не установлен
+
+Используйте эту строку. Для двух IPv4 замените `--single-ip` на `--dual-ip`.
+
+```bash
+sudo bash -c 'set -euo pipefail; apt-get update; apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/grislytoe/vless2/main/start.sh | bash -s -- "$@"' -- --single-ip --domain vpn.example.com
+```
+
+Для проверки без установки добавьте `--check` к команде выбранного режима.
 
 Введите свой логин и пароль панели в SSH-терминале. При первой установке сохраните выведенный HTTPS-адрес панели и отсканируйте QR-код в HAPP. Ссылка и PNG первого ключа также доступны в панели после входа.
 

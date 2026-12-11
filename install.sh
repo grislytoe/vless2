@@ -19,6 +19,7 @@ FALLBACK=26869
 XRAY_VERSION=26.11.9
 ACTION=check
 UPDATE=false
+IP_MODE=auto
 SINGLE_IP=false
 XRAY_ARCHIVE=""
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -27,17 +28,23 @@ for arg in "$@"; do
         --check) ACTION=check ;;
         --install) ACTION=install ;;
         --update) ACTION=install; UPDATE=true ;;
-        --single-ip) SINGLE_IP=true ;;
+        --single-ip|--dual-ip)
+            mode=${arg#--}
+            [[ "$IP_MODE" == auto || "$IP_MODE" == "$mode" ]] || die 'Choose either --single-ip or --dual-ip.'
+            IP_MODE=$mode
+            ;;
         --archive=*) XRAY_ARCHIVE=${arg#--archive=} ;;
         --domain=*) DOMAIN=${arg#--domain=} ;;
         --inbound=*) INBOUND=${arg#--inbound=} ;;
         --outbound=*) OUTBOUND=${arg#--outbound=} ;;
-        --help|-h) printf 'Usage: sudo bash install.sh --check|--install [--domain=vpn.example.com] [--inbound=IP --outbound=IP] [--archive=/path/Xray-linux-64.zip]\nUpdate managed VPN: sudo bash install.sh --update [--single-ip]\n'; exit 0 ;;
+        --help|-h) printf 'Usage: sudo bash install.sh --check|--install [--single-ip|--dual-ip] [--domain=vpn.example.com] [--inbound=IP --outbound=IP] [--archive=/path/Xray-linux-64.zip]\nUpdate managed VPN: sudo bash install.sh --update [--single-ip]\n'; exit 0 ;;
         *) die "Unknown option: $arg" ;;
     esac
 done
-[[ "$SINGLE_IP" == false || ( "$UPDATE" == true && "$ACTION" == install ) ]] \
-    || die 'Use --single-ip with --update to change a managed server to one IP.'
+if [[ "$UPDATE" == true ]]; then
+    [[ "$IP_MODE" != dual-ip ]] || die 'Use --dual-ip for installation. --update uses saved addresses.'
+    if [[ "$IP_MODE" == single-ip ]]; then SINGLE_IP=true; fi
+fi
 for file in config.py preflight.py probe.py panel.py panel_setup.py admin.py; do
     [[ -f "$BASE/$file" ]] || die "Missing bundle file: $file"
 done
@@ -75,7 +82,7 @@ if [[ "$UPDATE" == true ]]; then
         OUTBOUND=$INBOUND
     fi
 fi
-python3 "$BASE/preflight.py" --domain "$DOMAIN" --inbound "$INBOUND" --outbound "$OUTBOUND"
+python3 "$BASE/preflight.py" --domain "$DOMAIN" --inbound "$INBOUND" --outbound "$OUTBOUND" --ip-mode "$IP_MODE"
 MANAGED=false
 if [[ -f "$STATE/settings.json" ]]; then
     python3 - "$STATE/settings.json" "$SINGLE_IP" "$DOMAIN" "$INBOUND" "$OUTBOUND" <<'PY'

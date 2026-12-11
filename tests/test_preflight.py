@@ -66,6 +66,29 @@ class DNSPreflightTests(unittest.TestCase):
         with patch('preflight.socket.getaddrinfo', side_effect=lookup), patch('preflight.assigned_ipv4', return_value={'8.8.8.8', '10.0.0.1'}):
             self.assertEqual(discover_addresses('vpn.example.com'), ('8.8.8.8', '8.8.8.8'))
 
+    @patch('preflight.dns_inbound', return_value='8.8.8.8')
+    def test_explicit_modes_choose_different_egress_on_the_same_vps(self, _dns):
+        domain = 'vpn.example.com'
+        with patch('preflight.assigned_ipv4', return_value={'8.8.8.8', '9.9.9.9'}):
+            self.assertEqual(discover_addresses(domain, mode='single-ip'), ('8.8.8.8', '8.8.8.8'))
+            self.assertEqual(discover_addresses(domain, mode='dual-ip'), ('8.8.8.8', '9.9.9.9'))
+            for mode, outbound in [('single-ip', '9.9.9.9'), ('dual-ip', '8.8.8.8')]:
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, f'--{mode}'):
+                    discover_addresses(domain, outbound=outbound, mode=mode)
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, f'--{mode}'):
+                    check(domain, '8.8.8.8', outbound, mode)
+
+    @patch('preflight.dns_inbound', return_value='8.8.8.8')
+    def test_explicit_dual_mode_requires_one_other_address_or_an_override(self, _dns):
+        domain = 'vpn.example.com'
+        with patch('preflight.assigned_ipv4', return_value={'8.8.8.8', '10.0.0.1'}):
+            with self.assertRaisesRegex(ValueError, 'requires a second public IPv4'):
+                discover_addresses(domain, mode='dual-ip')
+        with patch('preflight.assigned_ipv4', return_value={'8.8.8.8', '9.9.9.9', '1.1.1.1'}):
+            with self.assertRaisesRegex(ValueError, 'Specify --outbound=IP'):
+                discover_addresses(domain, mode='dual-ip')
+            self.assertEqual(discover_addresses(domain, outbound='1.1.1.1', mode='dual-ip'), ('8.8.8.8', '1.1.1.1'))
+
     def test_preflight_binds_and_validates_actual_egress_in_single_ip_mode(self):
         address = '8.8.8.8'
         with patch('preflight.check_dns') as dns, patch('preflight.assigned_ipv4', return_value={address}), \

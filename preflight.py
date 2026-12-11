@@ -50,7 +50,14 @@ def public_ipv4(value):
     return address.is_global and not address.is_multicast and not address.is_reserved
 
 
-def discover_addresses(domain, inbound='', outbound=''):
+def check_ip_mode(inbound, outbound, mode):
+    if mode == 'single-ip' and inbound != outbound:
+        raise ValueError('--single-ip uses the incoming IPv4 for outgoing traffic.')
+    if mode == 'dual-ip' and inbound == outbound:
+        raise ValueError('--dual-ip requires a separate outgoing IPv4.')
+
+
+def discover_addresses(domain, inbound='', outbound='', mode='auto'):
     validate(dict(DEFAULTS, domain=domain))
     server_ips = {value for value in assigned_ipv4() if public_ipv4(value)}
     inbound = inbound or dns_inbound(domain)
@@ -58,20 +65,26 @@ def discover_addresses(domain, inbound='', outbound=''):
         raise ValueError(f'Incoming address {inbound} for {domain} is not a public IPv4 assigned on this VPS.')
     alternatives = server_ips - {inbound}
     if outbound:
+        check_ip_mode(inbound, outbound, mode)
         if outbound not in server_ips:
             raise ValueError('The outbound address must be a public IPv4 assigned on this VPS.')
+    elif mode == 'single-ip':
+        outbound = inbound
     elif len(alternatives) == 1:
         outbound = next(iter(alternatives))
     elif alternatives:
         choices = ', '.join(sorted(alternatives))
         raise ValueError(f'Multiple outgoing IPv4 candidates: {choices}. Specify --outbound=IP.')
+    elif mode == 'dual-ip':
+        raise ValueError('--dual-ip requires a second public IPv4 assigned on this VPS.')
     else:
         outbound = inbound
     return inbound, outbound
 
 
-def check(domain, inbound, outbound):
+def check(domain, inbound, outbound, mode='auto'):
     s = validate(dict(DEFAULTS, domain=domain, inbound_ip=inbound, outbound_ip=outbound))
+    check_ip_mode(inbound, outbound, mode)
     for value in (inbound, outbound):
         if not public_ipv4(value):
             raise ValueError(f'{value} must be a public IPv4 address.')
@@ -107,11 +120,12 @@ if __name__ == '__main__':
     p.add_argument('--inbound', default='')
     p.add_argument('--outbound', default='')
     p.add_argument('--detect-addresses', action='store_true')
+    p.add_argument('--ip-mode', choices=['auto', 'single-ip', 'dual-ip'], default='auto')
     a = p.parse_args()
     try:
         if a.detect_addresses:
-            print(*discover_addresses(a.domain, a.inbound, a.outbound), sep='\n')
+            print(*discover_addresses(a.domain, a.inbound, a.outbound, a.ip_mode), sep='\n')
         else:
-            check(a.domain, a.inbound, a.outbound)
+            check(a.domain, a.inbound, a.outbound, a.ip_mode)
     except (ValueError, RuntimeError, subprocess.CalledProcessError, OSError) as exc:
         p.exit(1, f'ERROR: {exc}\n')
