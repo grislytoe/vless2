@@ -19,7 +19,7 @@ import time
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import DEFAULTS, new_credentials, server_config, write
+from config import DEFAULTS, new_credentials, nginx_config, server_config, write
 from panel_setup import password_hash
 from panel import rpc
 from probe import available_port
@@ -27,6 +27,49 @@ from probe import available_port
 
 def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True)
+
+
+def check_http01_after_package_default(source, settings):
+    webroot = Path('/var/www/vless-cover')
+    challenges = webroot / '.well-known' / 'acme-challenge'
+    assert not webroot.exists(), 'Refusing to overwrite an existing webroot'
+    run('install', '-d', '-m', '755', str(webroot), str(challenges.parent), str(challenges))
+    default = Path('/etc/nginx/conf.d/default.conf')
+    site = default.with_name('vless-smoke-acme.conf')
+    Path('/etc/nginx/sites-enabled/default').unlink(missing_ok=True)
+    default.write_text('server { listen 80 default_server; server_name _; return 404; }\n')
+    run('systemctl', 'restart', 'nginx')
+
+    domain, inbound = settings['domain'], settings['inbound_ip']
+    test_uri = f'http://{domain}/.well-known/acme-challenge/missing'
+    status = run('curl', '-4', '-sS', '--noproxy', '*', '--resolve', f'{domain}:80:{inbound}',
+                 '--max-time', '5', '-o', '/dev/null', '-w', '%{http_code}', test_uri)
+    assert status.stdout == '404', status.stdout
+
+    try:
+        site.write_text(nginx_config(settings))
+        # Exercise the actual installer with the distribution's wildcard socket still open.
+        functions = source[source.index('die() {'):source.index('for arg in "$@"; do')]
+        environment = dict(os.environ, DOMAIN=domain, INBOUND=inbound)
+        bash_prefix = 'set -Eeuo pipefail\numask 077\n' + functions + '\n'
+        default.unlink()
+        run('nginx', '-t')
+        run('systemctl', 'reload', 'nginx')
+        old = subprocess.run(['bash', '-c', bash_prefix + 'verify_acme_webroot'],
+                             env=environment, capture_output=True, text=True)
+        assert old.returncode and '404' in old.stderr, old.stdout + old.stderr
+        assert not list(challenges.iterdir()), 'Failed HTTP-01 probe was not cleaned up'
+        result = subprocess.run(
+            ['bash', '-c', bash_prefix + 'activate_acme_site'],
+            env=environment, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not default.exists()
+        assert not list(challenges.iterdir()), 'HTTP-01 probe was not cleaned up'
+        print('PASS: HTTP-01 content served after changing Nginx from wildcard to a specific IPv4.')
+    finally:
+        site.unlink(missing_ok=True)
+        default.unlink(missing_ok=True)
+        shutil.rmtree(webroot)
 
 
 def main():
@@ -68,7 +111,8 @@ def main():
         password_hash=password_hash(password, salt), domain=s['domain'], panel_path=s['panel_path']))
     os.chown(authdir / 'admin.json', 0, grp.getgrnam('vless-admin').gr_gid)
     os.chmod(authdir / 'admin.json', 0o640)
-    unit = (base / 'install.sh').read_text().split('cat > "$WORK/xray.service" <<\'UNIT\'\n')[1].split('\nUNIT\n')[0]
+    source = (base / 'install.sh').read_text()
+    unit = source.split('cat > "$WORK/xray.service" <<\'UNIT\'\n')[1].split('\nUNIT\n')[0]
     Path('/etc/systemd/system/xray.service').write_text(unit + '\n')
     nginx_user = re.search(r'^\s*user\s+([^\s;]+)', Path('/etc/nginx/nginx.conf').read_text(), re.M)[1]
     nginx_group = run('id', '-gn', nginx_user).stdout.strip()
@@ -77,6 +121,7 @@ def main():
         (Path('/etc/systemd/system') / path.name).write_text(text)
     run('systemctl', 'daemon-reload')
     try:
+        check_http01_after_package_default(source, s)
         run('systemctl', 'start', 'xray', 'vless-admin', 'vless-panel')
         for _ in range(30):
             if Path('/run/vless-panel/http.sock').exists() and Path('/run/vless-admin/control.sock').exists():

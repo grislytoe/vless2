@@ -23,6 +23,25 @@ IP_MODE=auto
 SINGLE_IP=false
 XRAY_ARCHIVE=""
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+verify_acme_webroot() (
+    local probe token response
+    probe=$(mktemp /var/www/vless-cover/.well-known/acme-challenge/vless-check-XXXXXXXX) || exit 1
+    trap 'rm -f -- "$probe"' EXIT
+    token=${probe##*/}
+    printf '%s\n' "$token" > "$probe" && chmod 644 "$probe" || exit 1
+    response=$(curl -4 --noproxy '*' -fsS --max-time 5 --connect-timeout 2 \
+        --retry 3 --retry-all-errors --retry-delay 1 --max-filesize 4096 \
+        --resolve "$DOMAIN:80:$INBOUND" "http://$DOMAIN/.well-known/acme-challenge/$token") || exit 1
+    [[ "$response" == "$token" ]]
+)
+activate_acme_site() {
+    rm -f /etc/nginx/sites-enabled/default /etc/nginx/conf.d/default.conf
+    nginx -t
+    systemctl enable nginx
+    # A running package default uses *:80. Reload cannot replace it with IP:80 on Linux.
+    systemctl restart nginx
+    verify_acme_webroot || die "Nginx did not serve the HTTP-01 check on $DOMAIN ($INBOUND:80). See the Nginx error log."
+}
 for arg in "$@"; do
     case "$arg" in
         --check) ACTION=check ;;
@@ -254,7 +273,7 @@ python3 "$BASE/admin.py" init
 python3 "$BASE/config.py" render --settings "$STATE/settings.json" \
     --credentials "$STATE/credentials.json" --output "$WORK/render"
 "$WORK/xray" run -test -config "$WORK/render/config.json"
-install -d -m 755 /var/www/vless-cover/.well-known/acme-challenge
+install -d -m 755 /var/www/vless-cover /var/www/vless-cover/.well-known /var/www/vless-cover/.well-known/acme-challenge
 install -d -m 755 /etc/nginx/conf.d
 if [[ ! -f /var/www/vless-cover/index.html ]]; then
     printf '<!doctype html><html lang="en"><meta charset="utf-8"><title>%s</title><h1>Welcome</h1><p>Personal website.</p></html>\n' "$DOMAIN" \
@@ -267,11 +286,7 @@ if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
 else
     install -m 644 "$WORK/render/nginx.conf" "$SITE"
 fi
-rm -f /etc/nginx/sites-enabled/default
-rm -f /etc/nginx/conf.d/default.conf
-nginx -t
-systemctl enable --now nginx
-systemctl reload nginx
+activate_acme_site
 # No email invented on the user's behalf; a contact can be registered later.
 certbot certonly --webroot --webroot-path /var/www/vless-cover \
     --cert-name "$DOMAIN" -d "$DOMAIN" --non-interactive --agree-tos \
