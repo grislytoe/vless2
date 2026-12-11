@@ -8,7 +8,7 @@ main() {
     umask 077
     die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-    local DOMAIN="" INBOUND="" OUTBOUND="" archive="" update=false check_only=false single_ip=false
+    local DOMAIN="" INBOUND="" OUTBOUND="" IP_MODE=auto archive="" update=false check_only=false mode
     while (( $# )); do
         case "$1" in
             --domain)
@@ -22,10 +22,14 @@ main() {
             --archive=*) archive=${1#*=}; [[ -n "$archive" ]] || die 'Give a path after --archive=.' ;;
             --check) check_only=true ;;
             --update) update=true ;;
-            --single-ip) single_ip=true ;;
+            --single-ip|--dual-ip)
+                mode=${1#--}
+                [[ "$IP_MODE" == auto || "$IP_MODE" == "$mode" ]] || die 'Choose either --single-ip or --dual-ip.'
+                IP_MODE=$mode
+                ;;
             --help|-h)
                 cat <<'HELP'
-Usage: sudo bash start.sh [--domain vpn.example.com] [--inbound=IP1] [--outbound=IP2]
+Usage: sudo bash start.sh [--single-ip|--dual-ip] [--domain vpn.example.com] [--inbound=IP] [--outbound=IP]
                           [--check] [--archive=/path/Xray-linux-64.zip]
        sudo bash start.sh --update [--single-ip] [--archive=/path/Xray-linux-64.zip]
 HELP
@@ -35,8 +39,8 @@ HELP
         esac
         shift
     done
-    [[ "$single_ip" == false || "$update" == true ]] || die 'Use --single-ip with --update to change a managed server to one IP.'
     if [[ "$update" == true ]]; then
+        [[ "$IP_MODE" != dual-ip ]] || die 'Use --dual-ip for installation. --update uses saved addresses.'
         [[ -z "$DOMAIN$INBOUND$OUTBOUND" && "$check_only" == false ]] \
             || die 'Use --update with saved parameters. Omit --check and domain/IP overrides.'
         [[ -f /var/lib/vless-optimized/settings.json ]] || die 'No managed VPN found; update refused.'
@@ -61,8 +65,8 @@ HELP
     fi
 
     # Immutable package revision. The launcher's pin is outside the package it verifies.
-    REVISION=40020fe0e99108ef865d603b6ce12e72653bdb71
-    ARCHIVE_SHA256=fc65acff333e4bfd0e58df7ee9102b9428f4b59c2d5e96c1c526e828a089e98c
+    REVISION=db922a3744f6c0c9da3b542e0f702a7f5dc9bff8
+    ARCHIVE_SHA256=0865410ba4f60e321ec13c5db7af0c526e9a01cbf3790ec93ef1ff1bd4dea1f4
     WORK=$(mktemp -d /tmp/vless-release.XXXXXXXX)
     trap '[[ "$WORK" == /tmp/vless-release.* ]] && rm -rf -- "$WORK"' EXIT
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
@@ -73,8 +77,8 @@ HELP
 
     local -a args=()
     if [[ -n "$archive" ]]; then args+=("--archive=$archive"); fi
+    if [[ "$IP_MODE" != auto ]]; then args+=("--$IP_MODE"); fi
     if [[ "$update" == true ]]; then
-        if [[ "$single_ip" == true ]]; then args+=(--single-ip); fi
         bash "$WORK/install.sh" --update "${args[@]}"
         return
     fi
