@@ -21,9 +21,11 @@ def capture(state=Path('/var/lib/vless-optimized'), auth=Path('/etc/vless-panel/
     return dict(settings=settings, credentials=credentials, clients=clients, account=account)
 
 
-def verify(before, after):
-    # New metadata fields may be added; existing settings and all user data stay exact.
-    for key, value in before['settings'].items():
+def verify(before, after, single_ip=False):
+    expected = before['settings'].copy()
+    if single_ip:
+        expected['outbound_ip'] = expected['inbound_ip']
+    for key, value in expected.items():
         if after['settings'].get(key) != value:
             raise ValueError('Update changed an existing server setting; rolling back.')
     for key in ('credentials', 'clients', 'account'):
@@ -35,6 +37,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('command', choices=['parameters', 'capture', 'verify'])
     parser.add_argument('--snapshot', type=Path)
+    parser.add_argument('--single-ip', action='store_true')
     args = parser.parse_args()
     current = capture()
     if args.command == 'parameters':
@@ -46,7 +49,7 @@ def main():
     else:
         if args.snapshot is None:
             parser.error('--snapshot required')
-        verify(json.loads(args.snapshot.read_text()), current)
+        verify(json.loads(args.snapshot.read_text()), current, single_ip=args.single_ip)
         print('Verified: clients, revoked states, VPN identity and panel credentials preserved.')
 
 

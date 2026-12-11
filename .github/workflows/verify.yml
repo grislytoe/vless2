@@ -8,6 +8,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - runner: ubuntu-24.04
+            arch: '64'
+            sha256: b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
           - runner: ubuntu-22.04
             arch: '64'
             sha256: b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
@@ -20,20 +23,20 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-flask python3-venv python3-qrcode python3-pil openssl shellcheck unzip
-          sudo bash runtime.sh
-      - name: Install Nginx using the actual installer package section
+          sudo apt-get install -y shellcheck
+      - name: Install Nginx and Certbot using the actual installer package section
         run: |
           sudo env GITHUB_ACTIONS=true /usr/bin/python3 - <<'PY'
           import os, pathlib, subprocess, tempfile
           assert os.environ.get('GITHUB_ACTIONS') == 'true'
           source = pathlib.Path('install.sh').read_text()
-          begin = source.index('if [[ "$ID:$VERSION_ID" == ubuntu:22.04 ]]; then')
+          begin = source.index('export DEBIAN_FRONTEND=noninteractive')
           end = source.index('if [[ -n "$XRAY_ARCHIVE" ]]; then')
           with tempfile.TemporaryDirectory(prefix='nginx-package-test-') as tmp:
-              env = dict(os.environ, WORK=tmp, DEBIAN_FRONTEND='noninteractive')
+              env = dict(os.environ, BASE=str(pathlib.Path.cwd()), WORK=tmp, DEBIAN_FRONTEND='noninteractive')
               subprocess.run(['bash', '-c', 'set -Eeuo pipefail\nsource /etc/os-release\n' + source[begin:end]], env=env, check=True)
           PY
+          systemctl cat certbot.timer
       - name: Fetch and verify pinned official Xray
         env:
           XRAY_ARCH: ${{ matrix.arch }}
@@ -58,12 +61,14 @@ jobs:
             shellcheck -x start.sh
           fi
           /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Real TLS, bidirectional traffic, UDP and revocation
+      - name: Real REALITY tunnel with two IPv4 addresses
         run: /usr/bin/python3 tests/integration.py --xray /tmp/xray-kit/xray --nginx /usr/sbin/nginx --openssl /usr/bin/openssl
-      - name: Real systemd services and panel HTTPS
+      - name: Real REALITY tunnel with one IPv4 address
+        run: /usr/bin/python3 tests/integration.py --xray /tmp/xray-kit/xray --nginx /usr/sbin/nginx --openssl /usr/bin/openssl --single-ip
+      - name: Real systemd services and panel HTTPS with one IPv4 address
         run: sudo env GITHUB_ACTIONS=true VLESS_SYSTEMD_SMOKE=1 XRAY_TEST_BIN=/tmp/xray-kit/xray /usr/bin/python3 tests/systemd_smoke.py
       - name: Real Chromium native HTML form regression
-        if: matrix.runner == 'ubuntu-22.04'
+        if: matrix.arch == '64'
         run: |
           sudo apt-get install -y python3-venv
           /usr/bin/python3 -m venv --system-site-packages /tmp/vless-browser

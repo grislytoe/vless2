@@ -58,15 +58,15 @@ def discover_addresses(domain, inbound='', outbound=''):
         raise ValueError(f'Incoming address {inbound} for {domain} is not a public IPv4 assigned on this VPS.')
     alternatives = server_ips - {inbound}
     if outbound:
-        if outbound not in alternatives:
-            raise ValueError('The outbound address must be another public IPv4 assigned on this VPS.')
+        if outbound not in server_ips:
+            raise ValueError('The outbound address must be a public IPv4 assigned on this VPS.')
     elif len(alternatives) == 1:
         outbound = next(iter(alternatives))
     elif alternatives:
         choices = ', '.join(sorted(alternatives))
         raise ValueError(f'Multiple outgoing IPv4 candidates: {choices}. Specify --outbound=IP.')
     else:
-        raise ValueError('Assign a second public IPv4 to this VPS before installing.')
+        outbound = inbound
     return inbound, outbound
 
 
@@ -74,10 +74,13 @@ def check(domain, inbound, outbound):
     s = validate(dict(DEFAULTS, domain=domain, inbound_ip=inbound, outbound_ip=outbound))
     for value in (inbound, outbound):
         if not public_ipv4(value):
-            raise ValueError('Both addresses must be public IPv4 addresses.')
+            raise ValueError(f'{value} must be a public IPv4 address.')
     check_dns(domain, inbound)
-    if not {inbound, outbound} <= assigned_ipv4():
-        raise ValueError('Both addresses must be assigned to a server interface.')
+    assigned = assigned_ipv4()
+    if inbound not in assigned:
+        raise ValueError(f'Incoming IPv4 {inbound} is not assigned on this VPS.')
+    if outbound not in assigned:
+        raise ValueError(f'Outgoing IPv4 {outbound} is not assigned on this VPS.')
     subprocess.run(['ip', '-4', 'route', 'get', '1.1.1.1', 'from', outbound], check=True)
     for host in ('api.ipify.org', 'checkip.amazonaws.com'):
         conn = http.client.HTTPSConnection(host, timeout=12, source_address=(outbound, 0))

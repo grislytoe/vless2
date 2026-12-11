@@ -48,7 +48,7 @@ def main():
         shutil.copytree(base / name, target / name)
     shutil.copyfile(os.environ['XRAY_TEST_BIN'], '/usr/local/bin/xray')
     os.chmod('/usr/local/bin/xray', 0o755)
-    s = dict(DEFAULTS, domain='vpn.example.test', inbound_ip='127.0.0.1', outbound_ip='127.0.0.2',
+    s = dict(DEFAULTS, domain='vpn.example.test', inbound_ip='127.0.0.1', outbound_ip='127.0.0.1',
              port=available_port(), fallback_port=available_port(), fingerprint='chrome',
              panel_path='/manage-' + secrets.token_hex(16))
     c = new_credentials('/usr/local/bin/xray')

@@ -28,8 +28,6 @@ def validate(settings):
         raise ValueError("Use a lower-case ASCII DNS name (punycode if needed).")
     for name in ("inbound_ip", "outbound_ip"):
         ipaddress.IPv4Address(settings[name])
-    if settings["inbound_ip"] == settings["outbound_ip"]:
-        raise ValueError("Inbound and outbound IPs must differ for this deployment.")
     for key in ("port", "fallback_port"):
         if type(settings[key]) is not int or not 1024 <= settings[key] <= 65535:
             if key != "port" or settings[key] != 443:

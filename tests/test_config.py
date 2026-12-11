@@ -20,11 +20,21 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(domain=domain), self.assertRaises(ValueError):
                 validate(dict(DEFAULTS, domain=domain))
 
-    def test_rejects_conflicting_ports_and_ips(self):
+    def test_rejects_conflicting_ports_and_invalid_ips(self):
         for changes in (dict(fallback_port=443), dict(fallback_port=80),
-                        dict(outbound_ip=DEFAULTS["inbound_ip"]), dict(inbound_ip="999.1.1.1")):
+                        dict(inbound_ip="999.1.1.1")):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate(dict(DEFAULTS, **changes))
+
+    def test_same_ipv4_is_used_for_inbound_and_egress(self):
+        settings = dict(DEFAULTS, outbound_ip=DEFAULTS["inbound_ip"])
+        credentials = dict(uuid="64cedcf5-c32b-45d7-8fa4-c0e28ca8261d", private_key="A" * 43,
+                           public_key="B" * 43, short_id="0123456789abcdef", path="/test")
+        rendered = server_config(settings, credentials)
+        self.assertEqual(rendered["inbounds"][0]["listen"], rendered["outbounds"][0]["sendThrough"])
+        self.assertEqual(rendered["inbounds"][0]["streamSettings"]["security"], "reality")
+        self.assertEqual(client_url(settings, credentials), client_url(DEFAULTS, credentials))
+        self.assertEqual(nginx_config(settings, tls=True), nginx_config(DEFAULTS, tls=True))
 
     @unittest.skipUnless(XRAY, "Set XRAY_TEST_BIN to a real Xray binary")
     def test_real_core_and_credential_reuse(self):

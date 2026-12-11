@@ -15,6 +15,12 @@ if os.name == 'posix':
 @unittest.skipUnless(os.name == 'posix', 'Requires a real Linux pseudo-terminal')
 class InteractiveTests(unittest.TestCase):
     def test_piped_launch_collects_current_server_values_from_tty(self):
+        self.check_manual_prompt(b'198.51.100.11\n', b'198.51.100.11')
+
+    def test_piped_launch_can_reuse_the_incoming_address(self):
+        self.check_manual_prompt(b'\n', b'198.51.100.10')
+
+    def check_manual_prompt(self, outbound_input, expected_outbound):
         helper = Path(__file__).resolve().parents[1] / 'inputs.sh'
         script = f'''set -euo pipefail
 DOMAIN=""; INBOUND=""; OUTBOUND=""
@@ -47,14 +53,14 @@ printf '\nRESULT:%s|%s|%s\n' "$DOMAIN" "$INBOUND" "$OUTBOUND"
                         break
                     output += chunk
                 if b'Domain (e.g.' in output and not sent:
-                    os.write(fd, b'\x7f\x7fbad..domain\nnew-vpn.example.com\n999.1.1.1\n198.51.100.10\n198.51.100.10\n198.51.100.11\n')
+                    os.write(fd, b'\x7f\x7fbad..domain\nnew-vpn.example.com\n999.1.1.1\n198.51.100.10\n' + outbound_input)
                     sent = True
                 result, status = os.waitpid(pid, os.WNOHANG)
                 if result:
                     finished = True
                     self.assertEqual(os.waitstatus_to_exitcode(status), 0, output.decode(errors='replace'))
                     break
-            self.assertIn(b'RESULT:new-vpn.example.com|198.51.100.10|198.51.100.11', output)
+            self.assertIn(b'RESULT:new-vpn.example.com|198.51.100.10|' + expected_outbound, output)
         finally:
             if not finished:
                 result, _ = os.waitpid(pid, os.WNOHANG)

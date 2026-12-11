@@ -63,6 +63,24 @@ class UpdateTests(unittest.TestCase):
         verify(current, capture(self.root, self.account))
         self.assertEqual(current['clients'], [])
 
+    def test_explicit_migration_changes_only_outbound_ipv4(self):
+        settings = dict(self.before['settings'], outbound_ip=self.before['settings']['inbound_ip'])
+        write(self.root / 'settings.json', settings)
+        after = capture(self.root, self.account)
+        with self.assertRaisesRegex(ValueError, 'existing server setting'):
+            verify(self.before, after)
+        verify(self.before, after, single_ip=True)
+        verify(after, capture(self.root, self.account))
+        for field in ('outbound_ip', 'inbound_ip', 'domain', 'panel_path'):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(after)
+                changed['settings'][field] = 'unexpected'
+                with self.assertRaisesRegex(ValueError, 'existing server setting'):
+                    verify(self.before, changed, single_ip=True)
+        after['clients'][0]['active'] = True
+        with self.assertRaisesRegex(ValueError, 'protected user data'):
+            verify(self.before, after, single_ip=True)
+
     @unittest.skipUnless(os.environ.get('BASH_TEST_BIN'), 'Requires bash')
     def test_failed_preservation_check_triggers_actual_installer_rollback(self):
         from test_transaction import posix

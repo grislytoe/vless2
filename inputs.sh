@@ -6,7 +6,8 @@ prompt_value() {
     local -n field=$2
     while true; do
         read -e -r -p "$prompt" field </dev/tty || die 'Input cancelled.'
-        if python3 - "$INPUTS_BASE" "$kind" "$field" "$INBOUND" <<'PY'
+        if [[ "$kind" == outbound && -z "$field" ]]; then field=$INBOUND; fi
+        if python3 - "$INPUTS_BASE" "$kind" "$field" <<'PY'
 import ipaddress, sys
 sys.path.insert(0, sys.argv[1])
 from config import DEFAULTS, validate
@@ -15,8 +16,6 @@ try:
         validate(dict(DEFAULTS, domain=sys.argv[3]))
     else:
         ipaddress.IPv4Address(sys.argv[3])
-        if sys.argv[2] == 'outbound' and sys.argv[3] == sys.argv[4]:
-            raise ValueError('The second IPv4 must differ from the incoming address.')
 except ValueError as exc:
     print(f'Invalid value: {exc} Please enter this field again.', file=sys.stderr)
     raise SystemExit(1)
@@ -34,19 +33,19 @@ collect_inputs() {
             --domain "$DOMAIN" --inbound "$INBOUND" --outbound "$OUTBOUND") \
             || die 'Check DNS and assigned IPv4 addresses, or pass both addresses explicitly.'
         mapfile -t addresses <<< "$detected"
-        [[ ${#addresses[@]} -eq 2 ]] || die 'Expected two IPv4 addresses.'
+        [[ ${#addresses[@]} -eq 2 ]] || die 'Expected incoming and outgoing IPv4 values.'
         INBOUND=${addresses[0]}
         OUTBOUND=${addresses[1]}
         printf 'Incoming IPv4: %s. Outgoing IPv4: %s.\n' "$INBOUND" "$OUTBOUND"
     fi
     if [[ -z "$DOMAIN" || -z "$INBOUND" || -z "$OUTBOUND" ]]; then
         [[ -r /dev/tty ]] || die 'A TTY is required for setup. Use ssh -t or pass --domain, --inbound and --outbound.'
-        printf '\nSetup needs a domain with DNS A pointing to the incoming IP, and two assigned public IPv4 addresses.\n'
+        printf '\nSetup needs a domain with DNS A pointing to an assigned public IPv4.\n'
         printf 'Currently assigned IPv4 addresses:\n'
         ip -o -4 addr show scope global
         if [[ -z "$DOMAIN" ]]; then prompt_value domain DOMAIN 'Domain (e.g. vpn.example.com): '; fi
         if [[ -z "$INBOUND" ]]; then prompt_value inbound INBOUND 'Incoming public IPv4 (TCP 443, domain DNS A): '; fi
-        if [[ -z "$OUTBOUND" ]]; then prompt_value outbound OUTBOUND 'Second public IPv4 (outgoing traffic): '; fi
+        if [[ -z "$OUTBOUND" ]]; then prompt_value outbound OUTBOUND 'Outgoing public IPv4 (Enter to reuse incoming): '; fi
     fi
-    [[ -n "$DOMAIN" && -n "$INBOUND" && -n "$OUTBOUND" ]] || die 'Domain and both public IPv4 addresses are required.'
+    [[ -n "$DOMAIN" && -n "$INBOUND" && -n "$OUTBOUND" ]] || die 'Domain and incoming/outgoing IPv4 values are required.'
 }

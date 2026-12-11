@@ -19,6 +19,7 @@ FALLBACK=26869
 XRAY_VERSION=26.11.9
 ACTION=check
 UPDATE=false
+SINGLE_IP=false
 XRAY_ARCHIVE=""
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 for arg in "$@"; do
@@ -26,14 +27,17 @@ for arg in "$@"; do
         --check) ACTION=check ;;
         --install) ACTION=install ;;
         --update) ACTION=install; UPDATE=true ;;
+        --single-ip) SINGLE_IP=true ;;
         --archive=*) XRAY_ARCHIVE=${arg#--archive=} ;;
         --domain=*) DOMAIN=${arg#--domain=} ;;
         --inbound=*) INBOUND=${arg#--inbound=} ;;
         --outbound=*) OUTBOUND=${arg#--outbound=} ;;
-        --help|-h) printf 'Usage: sudo bash install.sh --check|--install [--domain=vpn.example.com] [--inbound=IP1 --outbound=IP2] [--archive=/path/Xray-linux-64.zip]\nUpdate managed VPN: sudo bash install.sh --update\n'; exit 0 ;;
+        --help|-h) printf 'Usage: sudo bash install.sh --check|--install [--domain=vpn.example.com] [--inbound=IP --outbound=IP] [--archive=/path/Xray-linux-64.zip]\nUpdate managed VPN: sudo bash install.sh --update [--single-ip]\n'; exit 0 ;;
         *) die "Unknown option: $arg" ;;
     esac
 done
+[[ "$SINGLE_IP" == false || ( "$UPDATE" == true && "$ACTION" == install ) ]] \
+    || die 'Use --single-ip with --update to change a managed server to one IP.'
 for file in config.py preflight.py probe.py panel.py panel_setup.py admin.py; do
     [[ -f "$BASE/$file" ]] || die "Missing bundle file: $file"
 done
@@ -42,13 +46,6 @@ for cmd in python3 ip ss systemctl; do command -v "$cmd" >/dev/null || die "Miss
 [[ -d /run/systemd/system ]] || die 'A Linux host with systemd is required.'
 # shellcheck source=inputs.sh
 source "$BASE/inputs.sh"
-if [[ "$UPDATE" == true ]]; then
-    [[ -z "$DOMAIN$INBOUND$OUTBOUND" ]] || die 'Update uses saved settings; omit domain/IP overrides.'
-    SAVED=$(python3 "$BASE/update_guard.py" parameters) || die 'Managed state incomplete; refusing to generate replacement credentials.'
-    mapfile -t VALUES <<< "$SAVED"
-    [[ ${#VALUES[@]} -eq 3 ]] || die 'Invalid saved network settings.'
-    DOMAIN=${VALUES[0]}; INBOUND=${VALUES[1]}; OUTBOUND=${VALUES[2]}
-fi
 # shellcheck source=/dev/null
 source /etc/os-release
 case "${ID}:${VERSION_ID}" in
@@ -60,20 +57,32 @@ case "$(uname -m)" in
     aarch64|arm64) ARCH=arm64-v8a; SHA=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be ;;
     *) die 'Supported CPU architectures: x86_64 and ARM64.' ;;
 esac
-collect_inputs
+if [[ "$UPDATE" == false ]]; then collect_inputs; fi
 if [[ "$ACTION" == install ]]; then
     command -v flock >/dev/null || die 'Install util-linux (flock) first.'
     install -d -m 700 -o root -g root /run/vless-optimized-lock
     exec 9>/run/vless-optimized-lock/install.lock
     flock -n 9 || die 'Another installation or key change is running.'
 fi
+if [[ "$UPDATE" == true ]]; then
+    [[ "$ACTION" == install && -z "$DOMAIN$INBOUND$OUTBOUND" ]] || die 'Update uses saved settings; omit --check and domain/IP overrides.'
+    SAVED=$(python3 "$BASE/update_guard.py" parameters) || die 'Managed state incomplete; refusing to generate replacement credentials.'
+    mapfile -t VALUES <<< "$SAVED"
+    [[ ${#VALUES[@]} -eq 3 ]] || die 'Invalid saved network settings.'
+    DOMAIN=${VALUES[0]}; INBOUND=${VALUES[1]}; OUTBOUND=${VALUES[2]}
+    if [[ "$SINGLE_IP" == true ]]; then
+        printf 'Outgoing IPv4 will change from %s to %s.\n' "$OUTBOUND" "$INBOUND"
+        OUTBOUND=$INBOUND
+    fi
+fi
 python3 "$BASE/preflight.py" --domain "$DOMAIN" --inbound "$INBOUND" --outbound "$OUTBOUND"
 MANAGED=false
 if [[ -f "$STATE/settings.json" ]]; then
-    python3 - "$STATE/settings.json" "$DOMAIN" "$INBOUND" "$OUTBOUND" <<'PY'
+    python3 - "$STATE/settings.json" "$SINGLE_IP" "$DOMAIN" "$INBOUND" "$OUTBOUND" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
-if [s['domain'], s['inbound_ip'], s['outbound_ip']] != sys.argv[2:]:
+outbound = s['inbound_ip'] if sys.argv[2] == 'true' else s['outbound_ip']
+if [s['domain'], s['inbound_ip'], outbound] != sys.argv[3:]:
     raise SystemExit('Saved settings differ. An explicit migration is required.')
 PY
     MANAGED=true
@@ -182,15 +191,18 @@ for target in "$CONFIG" "$BIN" "$UNIT" "$SITE" \
 # Local mutations remain stopped throughout the upgrade.
 for file in config.py admin.py panel.py panel_setup.py security_state.py traffic_stats.py; do snapshot "/opt/vless-optimized/$file"; done
 for file in "$BASE"/templates/*.html "$BASE"/static/*; do snapshot "/opt/vless-optimized/${file#"$BASE/"}"; done
-python3 - "$STATE/settings.json" <<'PY'
+python3 - "$BASE" "$STATE/settings.json" "$OUTBOUND" <<'PY'
 import json, secrets, sys
 from pathlib import Path
-p = Path(sys.argv[1])
+sys.path.insert(0, sys.argv[1])
+from config import write
+p = Path(sys.argv[2])
 s = json.loads(p.read_text())
 # Preserve an old client's fingerprint; only new installations default to Chrome.
 s.setdefault('fingerprint', 'firefox')
 s.setdefault('panel_path', '/manage-' + secrets.token_hex(16))
-p.write_text(json.dumps(s, indent=2) + '\n')
+s['outbound_ip'] = sys.argv[3]
+write(p, s)
 PY
 getent group vless-admin >/dev/null || groupadd --system vless-admin
 if ! id vless-panel >/dev/null 2>&1; then
@@ -355,7 +367,9 @@ curl -fsS --connect-timeout 10 --max-time 20 --resolve "$DOMAIN:443:$INBOUND" \
     "https://$DOMAIN$PANEL_PATH/login" -o "$WORK/panel-check.html"
 certbot renew --dry-run --no-random-sleep-on-renew
 if [[ "$UPDATE" == true ]]; then
-    python3 "$BASE/update_guard.py" verify --snapshot "$WORK/update-guard.json"
+    guard_args=()
+    if [[ "$SINGLE_IP" == true ]]; then guard_args+=(--single-ip); fi
+    python3 "$BASE/update_guard.py" verify --snapshot "$WORK/update-guard.json" "${guard_args[@]}"
 fi
 install -m 600 "$BASE/VERSION" "$STATE/kit-version"
 SUCCESS=true

@@ -26,6 +26,7 @@ from traffic_stats import TrafficStore, query_snapshot
 
 PAYLOAD = bytes(range(256)) * 16384  # 4 MiB, exact digest checked in both directions.
 SOURCES = []
+DNS_SOURCES = []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,6 +61,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class DNSHandler(socketserver.BaseRequestHandler):
     def handle(self):
+        DNS_SOURCES.append(self.client_address[0])
         data, sock = self.request
         # A deterministic local DNS answer, passed only through the real tunnel.
         response = data[:2] + b'\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00' + data[12:]
@@ -87,6 +89,7 @@ def main():
     p.add_argument("--xray", required=True)
     p.add_argument("--nginx", required=True)
     p.add_argument("--openssl", required=True)
+    p.add_argument("--single-ip", action="store_true")
     args = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="vless-integration-", dir=Path(__file__).resolve().parent) as tmp, ExitStack() as stack:
         root = Path(tmp)
@@ -96,7 +99,8 @@ def main():
         subprocess.run([args.openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-keyout", str(key), "-out", str(cert), "-days", "1", "-subj", "/CN=lab.example.test"],
             check=True, capture_output=True)
-        s = dict(DEFAULTS, domain="lab.example.test", inbound_ip="127.0.0.1", outbound_ip="127.0.0.2",
+        s = dict(DEFAULTS, domain="lab.example.test", inbound_ip="127.0.0.1",
+                 outbound_ip="127.0.0.1" if args.single_ip else "127.0.0.2",
                  port=available_port(), fallback_port=available_port())
         c = new_credentials(args.xray)
         other = dict(c, uuid=str(uuid.uuid4()))
@@ -177,6 +181,11 @@ def main():
             write(root / "client.json", client_cfg)
             server = start(stack, [args.xray, "run", "-config", str(root / "server.json")], log)
             wait_port(s["port"], server)
+            with socket.create_connection((s["inbound_ip"], s["port"]), timeout=5) as raw:
+                with context.wrap_socket(raw, server_hostname=s["domain"]) as tls:
+                    tls.sendall(b'GET / HTTP/1.1\r\nHost: lab.example.test\r\nConnection: close\r\n\r\n')
+                    with tls.makefile('rb') as response:
+                        assert response.read().endswith(b'local fallback')
             client = start(stack, [args.xray, "run", "-config", str(root / "client.json")], log)
             wait_port(socks, client)
             curl = ["curl", "--noproxy", "", "--proxy", f"socks5h://127.0.0.1:{socks}",
@@ -190,7 +199,7 @@ def main():
             # A second connection exercises reuse/reconnect without touching credentials.
             again = subprocess.run(curl + [f"http://localhost:{http_port}/data"], capture_output=True, check=True).stdout
             assert again == PAYLOAD
-            assert SOURCES and set(SOURCES) == {"127.0.0.2"}, SOURCES
+            assert set(SOURCES) == {s["outbound_ip"]}, SOURCES
             def sample():
                 return query_snapshot(args.xray, address=f'127.0.0.1:{api_port}', epoch_reader=lambda: str(server.pid))
             store = TrafficStore(root / 'traffic.sqlite3')
@@ -208,6 +217,7 @@ def main():
             assert online_values[c['uuid']]['online'] > 0
             stop(held)
             udp_probe(socks, resolvers=('127.0.0.1',), dns_port=dns_port)
+            assert set(DNS_SOURCES) == {s["outbound_ip"]}, DNS_SOURCES
             private = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             stack.callback(private.server_close)
             stack.callback(private.shutdown)
